@@ -5,18 +5,17 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import {
+  CANDIDATE_MODELS,
+  DEFAULT_MODEL_ID,
+  type GeminiModelId,
+} from "@/lib/ai/models";
 
-// 可用的 Gemini 模型列表
-export const GEMINI_MODELS = [
-  { id: "gemini-2.0-flash", name: "Gemini 2.0 Flash", description: "快速响应，适合一般任务" },
-  { id: "gemini-1.5-pro", name: "Gemini 1.5 Pro", description: "高性能模型，适合复杂推理" },
-  { id: "gemini-1.5-flash", name: "Gemini 1.5 Flash", description: "轻量快速，适合简单任务" },
-] as const;
+// 可用的 Gemini 模型列表（常用候选，实际可用性由测试结果决定）
+export const GEMINI_MODELS = CANDIDATE_MODELS;
 
-export type GeminiModelId = (typeof GEMINI_MODELS)[number]["id"];
-
-// 默认模型
-export const DEFAULT_MODEL: GeminiModelId = "gemini-2.0-flash";
+// 默认模型（优先尝试 3.1 Pro）
+export const DEFAULT_MODEL: GeminiModelId = DEFAULT_MODEL_ID;
 
 // 连接状态类型
 export type ConnectionStatus = "idle" | "testing" | "connected" | "error";

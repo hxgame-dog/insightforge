@@ -13,7 +13,14 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useAIStore, GEMINI_MODELS, GeminiModelId } from "@/store/useAIStore";
-import { testGeminiConnection } from "@/lib/ai/gemini-client";
+
+interface ModelInfo {
+  id: string;
+  name: string;
+  description: string;
+  available: boolean;
+  error?: string;
+}
 
 /**
  * 模型设置组件
@@ -36,17 +43,20 @@ export function ModelSettings() {
 
   const [showApiKey, setShowApiKey] = useState(false);
   const [localApiKey, setLocalApiKey] = useState(apiKey);
+  const [availableModels, setAvailableModels] = useState<ModelInfo[] | null>(null);
+  const [isScanning, setIsScanning] = useState(false);
 
   // 处理 API Key 变更
   const handleApiKeyChange = (value: string) => {
     setLocalApiKey(value);
+    setAvailableModels(null);
     if (connectionStatus !== "idle") {
       setConnectionStatus("idle");
       setLastError(null);
     }
   };
 
-  // 测试连接
+  // 扫描可用模型
   const handleTestConnection = async () => {
     if (!localApiKey.trim()) {
       toast.error("请先输入 API Key");
@@ -57,31 +67,78 @@ export function ModelSettings() {
     setApiKey(localApiKey.trim());
     setConnectionStatus("testing");
     setLastError(null);
+    setIsScanning(true);
 
     try {
-      const result = await testGeminiConnection(localApiKey.trim(), selectedModel);
+      const res = await fetch("/api/models", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ apiKey: localApiKey.trim() }),
+      });
+      const data = await res.json();
 
-      if (result.success) {
-        markConnected();
-        toast.success(result.message);
-      } else {
+      if (!data.success) {
         setConnectionStatus("error");
-        setLastError(result.message);
-        toast.error(result.message);
+        setLastError(data.error || "检测失败");
+        toast.error(data.error || "检测失败");
+        return;
+      }
+
+      const models: ModelInfo[] = data.data.models;
+      setAvailableModels(models);
+
+      const usable = models.filter((m) => m.available);
+      const hint = data.data.hint;
+
+      if (usable.length === 0) {
+        setConnectionStatus("error");
+        if (hint === "network") {
+          const msg =
+            "无法连接 Google API（网络错误）。请确认：1) 当前网络能访问 Google（如在境内需使用代理/VPN）；2) 服务器或本机未被防火墙拦截 generativelanguage.googleapis.com。";
+          setLastError(msg);
+          toast.error("网络无法访问 Google API");
+        } else {
+          const firstError = models.find((m) => m.error)?.error;
+          const detail = firstError
+            ? `（示例: ${firstError.slice(0, 80)}${firstError.length > 80 ? "…" : ""}）`
+            : "";
+          setLastError(
+            `当前 API Key 不支持任何候选模型，请检查额度或权限。${detail}`
+          );
+          toast.error("当前 API Key 不支持任何候选模型");
+        }
+      } else {
+        // 如果当前选择的模型不可用，自动切到第一个可用模型
+        const current = usable.find((m) => m.id === selectedModel);
+        const target = current ?? usable[0];
+        if (target.id !== selectedModel) {
+          setSelectedModel(target.id as GeminiModelId);
+        }
+        markConnected();
+        toast.success(`检测完成，可用模型: ${usable.map((m) => m.name).join("，")}`);
       }
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : "连接测试失败";
       setConnectionStatus("error");
       setLastError(errorMessage);
       toast.error(errorMessage);
+    } finally {
+      setIsScanning(false);
     }
   };
 
   // 处理模型选择变更
   const handleModelChange = (value: string) => {
+    const model = GEMINI_MODELS.find((m) => m.id === value);
+    const info = availableModels?.find((m) => m.id === value);
+
+    if (availableModels && info && !info.available) {
+      toast.error("当前 API Key 不支持该模型，请选择已标记为可用的模型");
+      return;
+    }
+
     setSelectedModel(value as GeminiModelId);
-    const modelName = GEMINI_MODELS.find((m) => m.id === value)?.name;
-    toast.info(`已切换到 ${modelName}`);
+    toast.info(`已切换到 ${model?.name ?? value}`);
   };
 
   // 重置配置
@@ -173,7 +230,7 @@ export function ModelSettings() {
           >
             Google AI Studio
           </a>{" "}
-          获取 API Key
+          获取 API Key。Key 通常以 <strong>AIza</strong> 开头，请核对无多余空格或换行。
         </p>
       </div>
 
@@ -185,14 +242,21 @@ export function ModelSettings() {
             <SelectValue placeholder="选择一个模型" />
           </SelectTrigger>
           <SelectContent>
-            {GEMINI_MODELS.map((model) => (
-              <SelectItem key={model.id} value={model.id}>
-                <div className="flex flex-col">
-                  <span className="font-medium">{model.name}</span>
-                  <span className="text-xs text-gray-500">{model.description}</span>
-                </div>
-              </SelectItem>
-            ))}
+            {GEMINI_MODELS.map((model) => {
+              const info = availableModels?.find((m) => m.id === model.id);
+              const disabled = info && !info.available;
+              return (
+                <SelectItem key={model.id} value={model.id} disabled={disabled}>
+                  <div className="flex flex-col">
+                    <span className="font-medium">{model.name}</span>
+                    <span className="text-xs text-gray-500">
+                      {model.description}
+                      {info && <> {info.available ? "· 可用" : "· 不可用"}</>}
+                    </span>
+                  </div>
+                </SelectItem>
+              );
+            })}
           </SelectContent>
         </Select>
       </div>
@@ -222,16 +286,16 @@ export function ModelSettings() {
       <div className="flex gap-2">
         <Button
           onClick={handleTestConnection}
-          disabled={connectionStatus === "testing" || !localApiKey.trim()}
+          disabled={connectionStatus === "testing" || isScanning || !localApiKey.trim()}
           className="flex-1"
         >
-          {connectionStatus === "testing" ? (
+          {connectionStatus === "testing" || isScanning ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />
-              测试中
+              检测中
             </>
           ) : (
-            "测试连接"
+            "检测可用模型"
           )}
         </Button>
         <Button variant="outline" onClick={handleReset}>
