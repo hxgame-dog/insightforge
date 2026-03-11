@@ -1,0 +1,101 @@
+// Prisma Schema for InsightForge
+// 自动化调研 SaaS 平台数据模型
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL") // Neon/Supabase 直连 URL (可选)
+}
+
+// ==================== 项目表 ====================
+
+/// 调研项目 - 顶层实体
+model Project {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @db.VarChar(255) // 项目名称
+  objective   String   @db.Text // 用户的原始调研目标
+  status      String   @default("DRAFT") @db.VarChar(20) // 项目状态: DRAFT, IN_PROGRESS, COMPLETED
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  // 关联关系
+  framework_nodes FrameworkNode[] // 项目下的框架节点
+  report          Report?         // 项目关联的报告 (一对一)
+
+  @@index([status])
+  @@index([created_at])
+  @@map("projects")
+}
+
+// ==================== 框架节点表 ====================
+
+/// 树状框架节点 - Planner Agent 产物
+/// 用于组织调研框架的层级结构
+model FrameworkNode {
+  id                  String   @id @default(uuid()) @db.Uuid
+  project_id          String   @db.Uuid // 所属项目 ID
+  parent_id           String?  @db.Uuid // 父节点 ID，顶级节点为 null
+  title               String   @db.VarChar(500) // 模块名称
+  focus_metrics       String?  @db.Text // 核心关注指标
+  capture_instruction String?  @db.Text // 截图与采集指引
+  sort_order          Int      @default(0) // 同级排序序号
+
+  // 关联关系
+  project   Project           @relation(fields: [project_id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  parent    FrameworkNode?    @relation("FrameworkTree", fields: [parent_id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  children  FrameworkNode[]   @relation("FrameworkTree")
+  assets    Asset[] // 节点关联的素材
+
+  @@index([project_id])
+  @@index([parent_id])
+  @@index([project_id, sort_order])
+  @@map("framework_nodes")
+}
+
+// ==================== 多模态素材表 ====================
+
+/// 素材与单点分析 - Vision Agent 产物
+/// 存储截图及其 AI 分析结果
+model Asset {
+  id                  String    @id @default(uuid()) @db.Uuid
+  node_id             String    @db.Uuid // 所属框架节点 ID
+  image_url           String    @db.VarChar(2000) // 图片存储 URL
+  ui_data_extracted   String?   @db.Text // 提取的客观 UI/数据元素
+  ux_flow_analysis    String?   @db.Text // 用户路径推演
+  psychology_analysis String?   @db.Text // 设计意图与心理学分析
+  key_takeaway        String?   @db.Text // 单点结论
+  created_at          DateTime  @default(now())
+
+  // 关联关系
+  node FrameworkNode @relation(fields: [node_id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([node_id])
+  @@index([created_at])
+  @@map("assets")
+}
+
+// ==================== 最终报告表 ====================
+
+/// 最终合成报告 - Publisher Agent 产物
+model Report {
+  id                   String   @id @default(uuid()) @db.Uuid
+  project_id           String   @unique @db.Uuid // 唯一关联项目
+  executive_summary    String   @db.Text // 执行摘要
+  detailed_teardown    String   @db.Text // 详细拆解
+  strategic_insights   String   @db.Text // 战略洞察
+  actionable_takeaways String   @db.Text // 可执行建议
+  full_markdown        String   @db.Text // 完整 Markdown 内容
+  generated_by_model   String   @db.VarChar(100) // 生成模型，如 "gemini-2.0-flash"
+  created_at           DateTime @default(now())
+
+  // 关联关系
+  project Project @relation(fields: [project_id], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([project_id])
+  @@index([created_at])
+  @@map("reports")
+}
